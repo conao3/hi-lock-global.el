@@ -69,6 +69,74 @@
   (or (cdr (assoc name (bound-and-true-p hi-lock-interactive-lighters)))
       (assoc name hi-lock-interactive-patterns)))
 
+(defun hi-lock-global--overlay-subexpression (matcher subexp name face)
+  "Highlight participating SUBEXP matches of MATCHER with FACE under NAME."
+  (let* ((half-range (/ hi-lock-highlight-range 2))
+         (width (* 2 half-range))
+         (start (max (point-min)
+                     (min (- (point) half-range) (- (point-max) width))))
+         (end (min (point-max) (+ start width)))
+         matched)
+    (save-excursion
+      (goto-char start)
+      (while (and (<= (point) end) (funcall matcher end))
+        (let ((beg (match-beginning subexp))
+              (finish (match-end subexp)))
+          (when beg
+            (let ((overlay (make-overlay beg finish)))
+              (overlay-put overlay 'hi-lock-overlay t)
+              (overlay-put overlay 'hi-lock-overlay-regexp name)
+              (overlay-put overlay 'priority 1)
+              (overlay-put overlay 'face face)
+              (setq matched t))))
+        (when (= (match-beginning 0) (match-end 0))
+          (if (< (point) end)
+              (forward-char)
+            (setq end (1- end))))))
+    (when (or (> start (point-min)) (< (+ start width) (point-max)))
+      (message "Hi-lock added only in range %d-%d" start
+               (min (point-max) (+ start width))))
+    matched))
+
+(defun hi-lock-global--set-subexpression (regexp face subexp &optional lighter
+                                                case-fold spaces-regexp)
+  "Highlight SUBEXP of REGEXP with FACE where SUBEXP participates.
+Use LIGHTER for the name, and CASE-FOLD and SPACES-REGEXP for matching."
+  (let* ((regexp (hi-lock--hashcons regexp))
+         (named (boundp 'hi-lock-interactive-lighters))
+         (name (if lighter (propertize lighter 'regexp regexp) regexp))
+         (matcher (if named
+                      (lambda (limit)
+                        (let ((case-fold-search case-fold)
+                              (search-spaces-regexp spaces-regexp))
+                          (re-search-forward regexp limit t)))
+                    (lambda (limit)
+                      (re-search-forward regexp limit t))))
+         (keyword (list (if named matcher regexp)
+                        (list subexp (list 'quote face) 'prepend t)))
+         (font-lock (and font-lock-mode (font-lock-specified-p major-mode)
+                         (not (bound-and-true-p hi-lock-use-overlays)))))
+    (if (or font-lock (hi-lock-global--overlay-subexpression
+                       matcher subexp name face))
+        (progn
+          (push keyword hi-lock-interactive-patterns)
+          (when named
+            (push (cons name keyword) hi-lock-interactive-lighters))
+          (when font-lock
+            (font-lock-add-keywords nil (list keyword) t)
+            (font-lock-flush)))
+      (add-to-list 'hi-lock--unused-faces (face-name face)))))
+
+(defun hi-lock-global--call-set-pattern (function args)
+  "Apply FUNCTION to ARGS, handling optional subexpression matches."
+  (let ((subexp (nth 2 args))
+        (name (or (nth 3 args) (car args))))
+    (if (and (integerp subexp) (> subexp 0)
+             (not (hi-lock-global--keyword name)))
+        (save-match-data
+          (apply #'hi-lock-global--set-subexpression args))
+      (apply function args))))
+
 (defun hi-lock-global--install (name args)
   "Install the shared pattern NAME using ARGS in the current buffer."
   (unless hi-lock-mode
@@ -76,7 +144,7 @@
   (save-match-data
     (save-restriction
       (widen)
-      (apply #'hi-lock-set-pattern args)))
+      (hi-lock-global--call-set-pattern #'hi-lock-set-pattern args)))
   (let ((keyword (hi-lock-global--keyword name)))
     (when keyword
       (setf (alist-get name hi-lock-global--installed nil nil #'equal) keyword))))
@@ -116,7 +184,8 @@
     (let* ((name (or (nth 2 args) regexp))
            (shared (assoc name hi-lock-global-patterns))
            (existing (hi-lock-global--keyword name)))
-      (prog1 (apply function (if shared (cdr shared) (cons regexp args)))
+      (prog1 (hi-lock-global--call-set-pattern
+                 function (if shared (cdr shared) (cons regexp args)))
         (unless existing
           (let ((keyword (hi-lock-global--keyword name)))
             (when keyword

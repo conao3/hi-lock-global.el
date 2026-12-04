@@ -181,4 +181,54 @@
            (delete-file file))))
      '((hi-yellow) (hi-yellow)))))
 
+(cort-deftest hi-lock-global-optional-subexpression-overlays
+  '((:equal
+     (when (>= emacs-major-version 27)
+       (hi-lock-global-test--with-buffers
+         (let ((third (generate-new-buffer "hi-lock-subexpression")))
+           (unwind-protect
+               (progn
+                 (with-current-buffer left (erase-buffer) (insert "a ab"))
+                 (with-current-buffer right (erase-buffer) (insert "a"))
+                 (with-current-buffer third (insert "ab a ab"))
+                 (hi-lock-global-mode 1)
+                 (with-current-buffer left
+                   (highlight-regexp "a\\(b\\)?" 'hi-yellow 1))
+                 (let ((before (with-current-buffer right
+                                 hi-lock-interactive-patterns))
+                       (faces (with-current-buffer third
+                                (mapcar (lambda (pos)
+                                          (get-char-property pos 'face))
+                                        '(1 2 4 6 7)))))
+                   (with-current-buffer right (insert " ab"))
+                   (let ((after (hi-lock-global-test--faces right)))
+                     (with-current-buffer third
+                       (unhighlight-regexp "a\\(b\\)?"))
+                     (list before faces after
+                           (mapcar #'hi-lock-global-test--faces
+                                   (list left right third))))))
+             (kill-buffer third)))))
+     (when (>= emacs-major-version 27)
+       '(nil (nil hi-yellow nil nil hi-yellow) (hi-yellow) (nil nil nil))))))
+
+(cort-deftest hi-lock-global-optional-subexpression-font-lock
+  '((:equal
+     (when (>= emacs-major-version 27)
+       (hi-lock-global-test--with-buffers
+         (with-current-buffer left (erase-buffer) (insert "ab"))
+         (with-current-buffer right
+           (erase-buffer)
+           (insert "a ab")
+           (emacs-lisp-mode)
+           (setq-local font-lock-mode t))
+         (hi-lock-global-mode 1)
+         (with-current-buffer left
+           (highlight-regexp "a\\(b\\)?" 'hi-yellow 1))
+         (with-current-buffer right
+           (font-lock-ensure)
+           (list (get-text-property 1 'face)
+                 (get-text-property 4 'face)))))
+     (when (>= emacs-major-version 27)
+       '(nil (hi-yellow))))))
+
 ;;; hi-lock-global-tests.el ends here
