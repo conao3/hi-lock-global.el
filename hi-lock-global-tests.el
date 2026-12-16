@@ -231,4 +231,114 @@
      (when (>= emacs-major-version 27)
        '(nil (hi-yellow))))))
 
+(cort-deftest hi-lock-global-disable-releases-owned-state
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (let ((file-policy-called nil)
+             (pending (generate-new-buffer "hi-lock-pending"))
+             (original-hooks (with-current-buffer right change-major-mode-hook)))
+         (unwind-protect
+             (let ((hi-lock-file-patterns-policy
+                    (lambda (_patterns) (setq file-policy-called t))))
+               (with-current-buffer right
+                 (goto-char (point-max))
+                 (insert "\nHi-lock: ((\"shared\" (0 'hi-green prepend)))\nHi-lock: end\n")
+                 (setq buffer-read-only t)
+                 (set-buffer-modified-p nil))
+               (hi-lock-global-mode 1)
+               (with-current-buffer left (highlight-regexp "shared" 'hi-yellow))
+               ;; Native Hi Lock can be toggled off and sharing reinstalled.
+               (with-current-buffer right
+                 (hi-lock-mode -1)
+                 (hi-lock-global--refresh))
+               (let ((before (hi-lock-global-test--faces right))
+                     (waiting (with-current-buffer pending
+                                (memq #'hi-lock-global--refresh after-change-functions))))
+                 (hi-lock-global-mode -1)
+                 (with-current-buffer right
+                   (list before (and waiting t)
+                         file-policy-called buffer-read-only (buffer-modified-p)
+                         hi-lock-mode hi-lock-global--installed (overlays-in (point-min) (point-max))
+                         (equal change-major-mode-hook original-hooks)
+                         (memq 'hi-lock-font-lock-hook font-lock-mode-hook)
+                         (with-current-buffer pending
+                           (memq #'hi-lock-global--refresh after-change-functions))
+                         (advice-member-p #'hi-lock-global--set-pattern 'hi-lock-set-pattern)
+                         (memq #'hi-lock-global--first-change (default-value 'first-change-hook))
+                         (memq #'hi-lock-global--refresh buffer-list-update-hook)
+                         (memq #'hi-lock-global--refresh after-change-major-mode-hook)))))
+           (kill-buffer pending))))
+     '((hi-yellow) t nil t nil nil nil nil t nil nil nil nil nil nil))))
+
+(cort-deftest hi-lock-global-special-buffer
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (hi-lock-global-mode 1)
+       (with-current-buffer left (highlight-regexp "shared" 'hi-yellow))
+       (let ((before (hi-lock-global-test--faces right)))
+         (with-current-buffer right
+           (special-mode)
+           (list before (hi-lock-global-test--faces right)
+                 hi-lock-mode hi-lock-global--installed
+                 (memq #'hi-lock-global--refresh after-change-functions)))))
+     '((hi-yellow) nil nil nil nil))))
+
+(cort-deftest hi-lock-global-rejects-invalid-regexp-before-fontification
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (let ((hi-lock-global-exclude-buffer-regexp
+              (cons "[" hi-lock-global-exclude-buffer-regexp)))
+         (hi-lock-global-mode 1)
+         (with-current-buffer left
+           (emacs-lisp-mode)
+           (setq-local font-lock-mode t)
+           (let ((error-type
+                  (condition-case err
+                      (highlight-regexp "[" 'hi-pink)
+                    (invalid-regexp (car err)))))
+             (highlight-regexp "shared" 'hi-yellow)
+             (font-lock-ensure)
+             (list error-type (mapcar #'car hi-lock-global-patterns)
+                   (length hi-lock-interactive-patterns)
+                   (hi-lock-global-test--faces right))))))
+     '(invalid-regexp ("shared") 1 (hi-yellow)))))
+
+(cort-deftest hi-lock-global-zero-width-overlay-matches
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (with-current-buffer right (erase-buffer) (insert "xshared"))
+       (hi-lock-global-mode 1)
+       (with-current-buffer left (highlight-regexp "\\_<\\|shared" 'hi-yellow))
+       (with-current-buffer right
+         (list (hi-lock-global-test--faces left)
+               (hi-lock-global-test--faces right)
+               (mapcar (lambda (overlay) (cons (overlay-start overlay) (overlay-end overlay)))
+                       (overlays-in (point-min) (point-max))))))
+     '(nil (hi-yellow) ((2 . 8))))))
+
+(cort-deftest hi-lock-global-remove-pattern-from-excluded-buffer
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (with-current-buffer left
+         (highlight-regexp "local" 'hi-green))
+       (hi-lock-global-mode 1)
+       (with-current-buffer left
+         (highlight-regexp "shared" 'hi-yellow)
+         (highlight-regexp "other" 'hi-pink))
+       (with-current-buffer right
+         (highlight-regexp "shared" 'hi-blue)
+         (narrow-to-region 8 (point-max)))
+       (let ((before (hi-lock-global-test--faces right))
+             (registered (length hi-lock-global-patterns)))
+         (with-temp-buffer
+           (hi-lock-global-remove-pattern "shared"))
+         (let ((after (hi-lock-global-test--faces right)))
+           (with-temp-buffer
+             (hi-lock-global-remove-pattern t))
+           (list before registered after hi-lock-global-patterns
+                 (hi-lock-global-test--faces left)
+                 (with-current-buffer right (buffer-narrowed-p))
+                 (hi-lock-global-test--faces right)))))
+     '((hi-yellow hi-pink) 2 (hi-pink) nil (hi-green) t nil))))
+
 ;;; hi-lock-global-tests.el ends here

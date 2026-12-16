@@ -16,9 +16,17 @@
 
 Apply hi-lock patterns globally across all buffers.
 
-When =hi-lock-global-mode= is enabled, patterns set by =highlight-regexp= and related commands are shared with eligible existing and new buffers. Patterns are shared by their hi-lock name, which defaults to the regexp.
+When =hi-lock-global-mode= is enabled, patterns set by =highlight-regexp=
+and related commands are shared with eligible existing and new buffers.
+Patterns are keyed by their hi-lock name, which defaults to the regexp.
+Reusing a name keeps the first shared definition. A buffer with its own
+pattern of the same name keeps its local definition.
 
-Removing a shared pattern removes it from each buffer that received it. Disabling the mode clears all shared patterns and preserves existing buffer-local and file-defined highlights.
+Removing a shared pattern removes it from each buffer that received it.
+Disabling the mode clears shared patterns and preserves buffer-local and
+file-defined highlights. Automatic sharing does not activate file
+patterns, and ordinary read-only buffers can receive shared highlights
+without changing their contents.
 
 * Install
 #+begin_src emacs-lisp
@@ -35,8 +43,16 @@ Just use the standard hi-lock commands with =hi-lock-global-mode= enabled:
 - =M-x highlight-symbol-at-point=
 - =M-x unhighlight-regexp=
 
+- =M-x hi-lock-global-remove-pattern= :: Select a shared pattern by name
+  to remove it everywhere, even from a buffer without that highlight.
+  Use =C-u= with this command to clear shared patterns without removing
+  buffer-local highlights.
+
 * Customize
-- =hi-lock-global-exclude-buffer-regexp= :: List of regexps for buffer names to exclude. Defaults to internal buffers (=` ...=) and special buffers (=*...*=). Buffers in =hi-lock-exclude-modes= are also excluded.
+- =hi-lock-global-exclude-buffer-regexp= :: List of buffer-name regexps
+  to exclude. Defaults to internal (space-prefixed) names and =*...*=
+  names. Invalid entries are ignored. Minibuffers, buffers derived from
+  =special-mode=, and modes in =hi-lock-exclude-modes= are also excluded.
 
 * License
 #+begin_example

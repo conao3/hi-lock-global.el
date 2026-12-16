@@ -58,10 +58,20 @@
 (defvar hi-lock-global--inhibit nil
   "Whether to suppress sharing during internal hi-lock operations.")
 
+(defvar hi-lock-global-mode)
+
+(defvar-local hi-lock-global--owned-mode nil
+  "Whether sharing enabled Hi Lock, followed by its new mode-change hooks.")
+
 (defun hi-lock-global--buffer-excluded-p ()
   "Return non-nil if the current buffer should be excluded."
-  (or (memq major-mode hi-lock-exclude-modes)
-      (cl-some (lambda (regexp) (string-match-p regexp (buffer-name)))
+  (or (minibufferp)
+      (derived-mode-p 'special-mode)
+      (memq major-mode hi-lock-exclude-modes)
+      (cl-some (lambda (regexp)
+                 (condition-case nil
+                     (string-match-p regexp (buffer-name))
+                   (invalid-regexp nil)))
                hi-lock-global-exclude-buffer-regexp)))
 
 (defun hi-lock-global--keyword (name)
@@ -69,131 +79,100 @@
   (or (cdr (assoc name (bound-and-true-p hi-lock-interactive-lighters)))
       (assoc name hi-lock-interactive-patterns)))
 
-(defun hi-lock-global--overlay-subexpression (matcher subexp name face)
-  "Highlight participating SUBEXP matches of MATCHER with FACE under NAME."
+(defun hi-lock-global--overlay-matches (matcher subexp name face)
+  "Highlight nonempty SUBEXP matches of MATCHER with FACE under NAME."
   (let* ((half-range (/ hi-lock-highlight-range 2))
          (width (* 2 half-range))
          (start (max (point-min)
                      (min (- (point) half-range) (- (point-max) width))))
          (end (min (point-max) (+ start width)))
-         matched)
+         matched done)
     (save-excursion
       (goto-char start)
-      (while (and (<= (point) end) (funcall matcher end))
+      (while (and (not done) (funcall matcher end))
         (let ((beg (match-beginning subexp))
               (finish (match-end subexp)))
-          (when beg
+          (when (and beg (< beg finish))
             (let ((overlay (make-overlay beg finish)))
               (overlay-put overlay 'hi-lock-overlay t)
               (overlay-put overlay 'hi-lock-overlay-regexp name)
               (overlay-put overlay 'priority 1)
               (overlay-put overlay 'face face)
               (setq matched t))))
+        ;; A programmatically supplied regexp can match without advancing.
         (when (= (match-beginning 0) (match-end 0))
           (if (< (point) end)
               (forward-char)
-            (setq end (1- end))))))
-    (when (or (> start (point-min)) (< (+ start width) (point-max)))
-      (message "Hi-lock added only in range %d-%d" start
-               (min (point-max) (+ start width))))
+            (setq done t)))))
     matched))
 
-(defun hi-lock-global--set-subexpression (regexp face subexp &optional lighter
-                                                case-fold spaces-regexp)
-  "Highlight SUBEXP of REGEXP with FACE where SUBEXP participates.
-Use LIGHTER for the name, and CASE-FOLD and SPACES-REGEXP for matching."
+(defun hi-lock-global--add-keyword (regexp face &optional subexp lighter
+                                           case-fold spaces-regexp)
+  "Register REGEXP with FACE for SUBEXP, optionally named LIGHTER.
+Use CASE-FOLD and SPACES-REGEXP when matching.  Return the keyword,
+or nil when overlay-based highlighting finds no participating matches."
   (let* ((regexp (hi-lock--hashcons regexp))
          (named (boundp 'hi-lock-interactive-lighters))
-         (name (if lighter (propertize lighter 'regexp regexp) regexp))
-         (matcher (if named
-                      (lambda (limit)
-                        (let ((case-fold-search case-fold)
-                              (search-spaces-regexp spaces-regexp))
-                          (re-search-forward regexp limit t)))
-                    (lambda (limit)
+         (name (if (and named lighter) (propertize lighter 'regexp regexp) regexp))
+         (subexp (or subexp 0))
+         (matcher (lambda (limit)
+                    (let ((case-fold-search case-fold)
+                          (search-spaces-regexp spaces-regexp))
                       (re-search-forward regexp limit t))))
          (keyword (list (if named matcher regexp)
                         (list subexp (list 'quote face) 'prepend t)))
          (font-lock (and font-lock-mode (font-lock-specified-p major-mode)
                          (not (bound-and-true-p hi-lock-use-overlays)))))
-    (if (or font-lock (hi-lock-global--overlay-subexpression
-                       matcher subexp name face))
+    (if (or font-lock
+            (hi-lock-global--overlay-matches matcher subexp name face))
         (progn
           (push keyword hi-lock-interactive-patterns)
           (when named
             (push (cons name keyword) hi-lock-interactive-lighters))
           (when font-lock
             (font-lock-add-keywords nil (list keyword) t)
-            (font-lock-flush)))
-      (add-to-list 'hi-lock--unused-faces (face-name face)))))
+            (font-lock-flush))
+          keyword)
+      (add-to-list 'hi-lock--unused-faces (face-name face))
+      nil)))
 
-(defun hi-lock-global--call-set-pattern (function args)
-  "Apply FUNCTION to ARGS, handling optional subexpression matches."
-  (let ((subexp (nth 2 args))
-        (name (or (nth 3 args) (car args))))
-    (if (and (integerp subexp) (> subexp 0)
-             (not (hi-lock-global--keyword name)))
-        (save-match-data
-          (apply #'hi-lock-global--set-subexpression args))
-      (apply function args))))
+(defun hi-lock-global--enable-local-mode ()
+  "Enable Hi Lock for sharing without activating file patterns."
+  (unless hi-lock-mode
+    (let ((before (and (local-variable-p 'change-major-mode-hook)
+                       (if (listp change-major-mode-hook)
+                           (copy-sequence change-major-mode-hook)
+                         (list change-major-mode-hook))))
+          (hi-lock-file-patterns-policy 'never)
+          (this-command nil))
+      (hi-lock-mode 1)
+      ;; Hi Lock installs an unnamed hook that it does not remove on disable.
+      (setq hi-lock-global--owned-mode
+            (cons t (append (cdr hi-lock-global--owned-mode)
+                            (remq t (cl-set-difference change-major-mode-hook
+                                                      before))))))))
+
+(defun hi-lock-global--release-local-mode ()
+  "Undo Hi Lock activation unless the buffer now has its own patterns."
+  (when hi-lock-global--owned-mode
+    (unless (or hi-lock-interactive-patterns hi-lock-file-patterns)
+      (when hi-lock-mode
+        (hi-lock-mode -1))
+      (dolist (hook (cdr hi-lock-global--owned-mode))
+        (remove-hook 'change-major-mode-hook hook t)))
+    (setq hi-lock-global--owned-mode nil)))
 
 (defun hi-lock-global--install (name args)
-  "Install the shared pattern NAME using ARGS in the current buffer."
-  (unless hi-lock-mode
-    (hi-lock-mode 1))
-  (save-match-data
-    (save-restriction
-      (widen)
-      (hi-lock-global--call-set-pattern #'hi-lock-set-pattern args)))
-  (let ((keyword (hi-lock-global--keyword name)))
+  "Install the shared pattern NAME using ARGS and return its keyword."
+  (let ((keyword (save-match-data
+                   (save-restriction
+                     (widen)
+                     (apply #'hi-lock-global--add-keyword args)))))
     (when keyword
-      (setf (alist-get name hi-lock-global--installed nil nil #'equal) keyword))))
-
-(defun hi-lock-global--refresh (&rest _ignored)
-  "Apply shared patterns missing from the current buffer."
-  (unless hi-lock-global--inhibit
-    (let ((hi-lock-global--inhibit t)
-          pending)
-      (unless (hi-lock-global--buffer-excluded-p)
-        (dolist (entry hi-lock-global-patterns)
-          (unless (hi-lock-global--keyword (car entry))
-            (hi-lock-global--install (car entry) (cdr entry))
-            (unless (hi-lock-global--keyword (car entry))
-              (setq pending t)))))
-      (if pending
-          (add-hook 'after-change-functions #'hi-lock-global--refresh nil t)
-        (remove-hook 'after-change-functions #'hi-lock-global--refresh t)))))
-
-(defun hi-lock-global--first-change ()
-  "Schedule sharing after the first edit in an eligible buffer."
-  (when (and hi-lock-global-patterns
-             (not hi-lock-global--inhibit)
-             (not (hi-lock-global--buffer-excluded-p)))
-    (add-hook 'after-change-functions #'hi-lock-global--refresh nil t)))
-
-(defun hi-lock-global--refresh-all ()
-  "Apply missing shared patterns to existing buffers."
-  (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (hi-lock-global--refresh))))
-
-(defun hi-lock-global--set-pattern (function regexp &rest args)
-  "Call FUNCTION with REGEXP and ARGS, then share the pattern."
-  (if (or hi-lock-global--inhibit (hi-lock-global--buffer-excluded-p))
-      (apply function regexp args)
-    (let* ((name (or (nth 2 args) regexp))
-           (shared (assoc name hi-lock-global-patterns))
-           (existing (hi-lock-global--keyword name)))
-      (prog1 (hi-lock-global--call-set-pattern
-                 function (if shared (cdr shared) (cons regexp args)))
-        (unless existing
-          (let ((keyword (hi-lock-global--keyword name)))
-            (when keyword
-              (setf (alist-get name hi-lock-global--installed nil nil #'equal)
-                    keyword)))
-          (unless shared
-            (push (cons name (cons regexp args)) hi-lock-global-patterns)
-            (hi-lock-global--refresh-all)))))))
+      (hi-lock-global--enable-local-mode)
+      (setf (alist-get name hi-lock-global--installed nil nil #'equal) keyword)
+      (add-hook 'change-major-mode-hook #'hi-lock-global--clear-buffer nil t))
+    keyword))
 
 (defun hi-lock-global--remove-keyword (keyword)
   "Remove a shared KEYWORD registered before fontification."
@@ -210,7 +189,115 @@ Use LIGHTER for the name, and CASE-FOLD and SPACES-REGEXP for matching."
         (widen)
         (hi-lock-global--remove-keyword keyword)
         (hi-lock-unface-buffer name))))
-  (setf (alist-get name hi-lock-global--installed nil t #'equal) nil))
+  (setq hi-lock-global--installed
+        (cl-remove name hi-lock-global--installed :key #'car :test #'equal)))
+
+(defun hi-lock-global--stop-tracking ()
+  "Release hooks and local Hi Lock activation when no shared rules remain."
+  (unless hi-lock-global--installed
+    (remove-hook 'change-major-mode-hook #'hi-lock-global--clear-buffer t)
+    (hi-lock-global--release-local-mode)))
+
+(defun hi-lock-global--clear-buffer ()
+  "Remove all sharing state and shared highlights from this buffer."
+  (let ((hi-lock-global--inhibit t))
+    (dolist (entry hi-lock-global--installed)
+      (hi-lock-global--remove (car entry)))
+    (remove-hook 'after-change-functions #'hi-lock-global--refresh t)
+    (hi-lock-global--stop-tracking)))
+
+(defun hi-lock-global--refresh (&rest _ignored)
+  "Apply shared patterns missing from the current buffer."
+  (when (and hi-lock-global-mode (not hi-lock-global--inhibit))
+    (let ((hi-lock-global--inhibit t)
+          pending)
+      (if (hi-lock-global--buffer-excluded-p)
+          (hi-lock-global--clear-buffer)
+        (dolist (entry hi-lock-global-patterns)
+          (let ((name (car entry)))
+            (unless (hi-lock-global--keyword name)
+              (setq hi-lock-global--installed
+                    (cl-remove name hi-lock-global--installed :key #'car :test #'equal))
+              (condition-case nil
+                  (unless (hi-lock-global--install name (cdr entry))
+                    (setq pending t))
+                (invalid-regexp nil)))))
+        (hi-lock-global--stop-tracking)
+        (if pending
+            (add-hook 'after-change-functions #'hi-lock-global--refresh nil t)
+          (remove-hook 'after-change-functions #'hi-lock-global--refresh t))))))
+
+(defun hi-lock-global--first-change ()
+  "Schedule sharing after the first edit in an eligible buffer."
+  (when (and hi-lock-global-mode
+             hi-lock-global-patterns
+             (not hi-lock-global--inhibit)
+             (not (hi-lock-global--buffer-excluded-p)))
+    (add-hook 'after-change-functions #'hi-lock-global--refresh nil t)))
+
+(defun hi-lock-global--refresh-all ()
+  "Apply missing shared patterns to existing buffers."
+  (dolist (buffer (buffer-list))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (hi-lock-global--refresh)))))
+
+(defun hi-lock-global--set-pattern (function regexp &rest args)
+  "Call FUNCTION with REGEXP and ARGS, or share the interactive pattern."
+  (if (or hi-lock-global--inhibit (hi-lock-global--buffer-excluded-p))
+      (apply function regexp args)
+    (let* ((name (or (and (boundp 'hi-lock-interactive-lighters) (nth 2 args))
+                     regexp))
+           (shared (assoc name hi-lock-global-patterns)))
+      (if shared
+          ;; The first registration wins, even when made in another buffer.
+          (hi-lock-global--refresh)
+        ;; Compile the regexp before adding a keyword to any buffer, even
+        ;; when Font Lock would otherwise defer matching until redisplay.
+        (let ((search-spaces-regexp (nth 4 args))
+              (subexp (nth 1 args)))
+          (string-match-p regexp "")
+          (unless (or (null subexp) (natnump subexp))
+            (user-error "Hi Lock subexpression must be a nonnegative integer")))
+        (let ((hi-lock-global--inhibit t))
+          (unless (hi-lock-global--keyword name)
+            (hi-lock-global--install name (cons regexp args)))
+          (push (cons name (cons regexp args)) hi-lock-global-patterns))
+        (hi-lock-global--refresh-all)))))
+
+(defun hi-lock-global--delete-patterns (names)
+  "Remove shared NAMES from the registry and every buffer."
+  (let ((hi-lock-global--inhibit t))
+    (dolist (name names)
+      (setq hi-lock-global-patterns
+            (cl-remove name hi-lock-global-patterns :key #'car :test #'equal)))
+    (dolist (buffer (buffer-list))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (dolist (name names)
+            (hi-lock-global--remove name))
+          (hi-lock-global--stop-tracking)
+          (unless hi-lock-global-patterns
+            (remove-hook 'after-change-functions #'hi-lock-global--refresh t)))))))
+
+;;;###autoload
+(defun hi-lock-global-remove-pattern (name)
+  "Remove the shared pattern NAME in every buffer, leaving local rules alone.
+Interactively, select a shared name with completion.  With a prefix
+argument, or when NAME is t, remove all shared patterns."
+  (interactive
+   (list (if current-prefix-arg
+             t
+           (unless hi-lock-global-patterns
+             (user-error "No shared Hi Lock patterns"))
+           (completing-read "Remove shared Hi Lock pattern: "
+                            hi-lock-global-patterns nil t))))
+  (cond
+   ((eq name t)
+    (hi-lock-global--delete-patterns (mapcar #'car hi-lock-global-patterns)))
+   ((assoc name hi-lock-global-patterns)
+    (hi-lock-global--delete-patterns (list name)))
+   (t (user-error "No shared Hi Lock pattern named %s" name))))
 
 (defun hi-lock-global--unface-buffer (function name)
   "Call FUNCTION for NAME, then remove the shared patterns it selected."
@@ -232,16 +319,7 @@ Use LIGHTER for the name, and CASE-FOLD and SPACES-REGEXP for matching."
                   (hi-lock-global--remove-keyword keyword))))
             (funcall function name))
         (when names
-          (let ((hi-lock-global--inhibit t))
-            (dolist (selected names)
-              (setf (alist-get selected hi-lock-global-patterns nil t #'equal) nil))
-            (dolist (buffer (buffer-list))
-              (with-current-buffer buffer
-                (dolist (selected names)
-                  (hi-lock-global--remove selected))
-                (unless hi-lock-global-patterns
-                  (remove-hook 'after-change-functions
-                               #'hi-lock-global--refresh t))))))))))
+          (hi-lock-global--delete-patterns names))))))
 
 (defun hi-lock-global--revert-buffer (function &rest args)
   "Call FUNCTION with ARGS and reapply shared patterns after reverting."
@@ -249,16 +327,16 @@ Use LIGHTER for the name, and CASE-FOLD and SPACES-REGEXP for matching."
       (apply function args)
     (unwind-protect
         (let ((hi-lock-global--inhibit t))
-          (dolist (entry hi-lock-global--installed)
-            (hi-lock-global--remove (car entry)))
+          (hi-lock-global--clear-buffer)
           (apply function args))
       (hi-lock-global--refresh))))
 
 ;;;###autoload
 (define-minor-mode hi-lock-global-mode
-  "Toggle sharing of interactive hi-lock patterns between eligible buffers."
+  "Toggle sharing of interactive Hi Lock patterns between eligible buffers."
   :global t
   :lighter " HiG"
+  :group 'hi-lock-global
   (if hi-lock-global-mode
       (progn
         (advice-add 'hi-lock-set-pattern :around #'hi-lock-global--set-pattern)
@@ -275,10 +353,9 @@ Use LIGHTER for the name, and CASE-FOLD and SPACES-REGEXP for matching."
     (remove-hook 'first-change-hook #'hi-lock-global--first-change)
     (setq hi-lock-global-patterns nil)
     (dolist (buffer (buffer-list))
-      (with-current-buffer buffer
-        (dolist (entry hi-lock-global--installed)
-          (hi-lock-global--remove (car entry)))
-        (remove-hook 'after-change-functions #'hi-lock-global--refresh t)))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (hi-lock-global--clear-buffer))))))
 
 (provide 'hi-lock-global)
 
