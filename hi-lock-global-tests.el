@@ -341,4 +341,57 @@
                  (hi-lock-global-test--faces right)))))
      '((hi-yellow hi-pink) 2 (hi-pink) nil (hi-green) t nil))))
 
+;; Reverting reapplies buffer-local highlights in Emacs versions that define
+;; `hi-lock-revert-buffer-rehighlight'.
+(cort-deftest hi-lock-global-revert-keeps-local-patterns-local
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (let ((file (make-temp-file "hi-lock-revert-" nil ".txt" "shared local"))
+             buffer)
+         (unwind-protect
+             (progn
+               (setq buffer (find-file-noselect file))
+               (with-current-buffer buffer
+                 (highlight-regexp "local" 'hi-green))
+               (hi-lock-global-mode 1)
+               (with-current-buffer buffer
+                 (revert-buffer t t))
+               (let ((registered hi-lock-global-patterns)
+                     (other (hi-lock-global-test--faces right)))
+                 (hi-lock-global-mode -1)
+                 (list registered other
+                       (or (not (fboundp 'hi-lock-revert-buffer-rehighlight))
+                           (equal (hi-lock-global-test--faces buffer)
+                                  '(hi-green))))))
+           (when buffer (kill-buffer buffer))
+           (delete-file file))))
+     '(nil nil t))))
+
+(cort-deftest hi-lock-global-preserves-match-data-on-change
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (hi-lock-global-mode 1)
+       (with-current-buffer left (highlight-regexp "shared" 'hi-yellow))
+       (let ((new (generate-new-buffer "hi-lock-new")))
+         (unwind-protect
+             (with-current-buffer new
+               (string-match "b" "abc")
+               (insert "shared\nHi-lock: ((\"x\" (0 'hi-green prepend)))\nHi-lock: end\n")
+               (list (match-data) (hi-lock-global-test--faces new)))
+           (kill-buffer new))))
+     '((1 2) (hi-yellow)))))
+
+(cort-deftest hi-lock-global-unload-function-releases-advice
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (hi-lock-global-mode 1)
+       (with-current-buffer left (highlight-regexp "shared" 'hi-yellow))
+       (list (hi-lock-global-unload-function)
+             hi-lock-global-mode
+             (hi-lock-global-test--faces right)
+             (advice-member-p #'hi-lock-global--set-pattern 'hi-lock-set-pattern)
+             (advice-member-p #'hi-lock-global--unface-buffer 'hi-lock-unface-buffer)
+             (advice-member-p #'hi-lock-global--revert-buffer 'revert-buffer)))
+     '(nil nil nil nil nil nil))))
+
 ;;; hi-lock-global-tests.el ends here

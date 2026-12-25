@@ -169,7 +169,10 @@ or nil when overlay-based highlighting finds no participating matches."
                      (widen)
                      (apply #'hi-lock-global--add-keyword args)))))
     (when keyword
-      (hi-lock-global--enable-local-mode)
+      ;; Hi Lock searches for file patterns when enabled, and this can run
+      ;; from `after-change-functions', which must preserve match data.
+      (save-match-data
+        (hi-lock-global--enable-local-mode))
       (setf (alist-get name hi-lock-global--installed nil nil #'equal) keyword)
       (add-hook 'change-major-mode-hook #'hi-lock-global--clear-buffer nil t))
     keyword))
@@ -323,13 +326,13 @@ argument, or when NAME is t, remove all shared patterns."
 
 (defun hi-lock-global--revert-buffer (function &rest args)
   "Call FUNCTION with ARGS and reapply shared patterns after reverting."
-  (if (null hi-lock-global-patterns)
-      (apply function args)
-    (unwind-protect
-        (let ((hi-lock-global--inhibit t))
-          (hi-lock-global--clear-buffer)
-          (apply function args))
-      (hi-lock-global--refresh))))
+  ;; Hi Lock reapplies buffer-local patterns while reverting; inhibit sharing
+  ;; even when nothing is shared so that those patterns stay local.
+  (unwind-protect
+      (let ((hi-lock-global--inhibit t))
+        (hi-lock-global--clear-buffer)
+        (apply function args))
+    (hi-lock-global--refresh)))
 
 ;;;###autoload
 (define-minor-mode hi-lock-global-mode
@@ -356,6 +359,12 @@ argument, or when NAME is t, remove all shared patterns."
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (hi-lock-global--clear-buffer))))))
+
+(defun hi-lock-global-unload-function ()
+  "Disable sharing so that no advice, hook or shared highlight remains."
+  (hi-lock-global-mode -1)
+  ;; Continue with standard unloading.
+  nil)
 
 (provide 'hi-lock-global)
 
