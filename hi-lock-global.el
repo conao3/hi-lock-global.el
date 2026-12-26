@@ -280,7 +280,10 @@ or nil when overlay-based highlighting finds no participating matches."
           (dolist (name names)
             (hi-lock-global--remove name))
           (hi-lock-global--stop-tracking)
-          (unless hi-lock-global-patterns
+          (when (and (memq #'hi-lock-global--refresh after-change-functions)
+                     (cl-every (lambda (entry)
+                                 (hi-lock-global--keyword (car entry)))
+                               hi-lock-global-patterns))
             (remove-hook 'after-change-functions #'hi-lock-global--refresh t)))))))
 
 ;;;###autoload

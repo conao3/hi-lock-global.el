@@ -129,9 +129,9 @@
            (kill-buffer excluded))))
      '(nil (hi-yellow)))))
 
-(cort-deftest hi-lock-global-named-pattern
-  '((:equal
-     (when (boundp 'hi-lock-interactive-lighters)
+(when (boundp 'hi-lock-interactive-lighters)
+  (cort-deftest hi-lock-global-named-pattern
+    '((:equal
        (hi-lock-global-test--with-buffers
          (hi-lock-global-mode 1)
          (with-current-buffer left
@@ -139,8 +139,7 @@
          (let ((before (hi-lock-global-test--faces right)))
            (with-current-buffer right
              (unhighlight-regexp "lowercase"))
-           (list before (hi-lock-global-test--faces left)))))
-     (when (boundp 'hi-lock-interactive-lighters)
+           (list before (hi-lock-global-test--faces left))))
        '((hi-yellow) nil)))))
 
 (cort-deftest hi-lock-global-font-lock-cleanup
@@ -181,9 +180,9 @@
            (delete-file file))))
      '((hi-yellow) (hi-yellow)))))
 
-(cort-deftest hi-lock-global-optional-subexpression-overlays
-  '((:equal
-     (when (>= emacs-major-version 27)
+(when (>= emacs-major-version 27)
+  (cort-deftest hi-lock-global-optional-subexpression-overlays
+    '((:equal
        (hi-lock-global-test--with-buffers
          (let ((third (generate-new-buffer "hi-lock-subexpression")))
            (unwind-protect
@@ -207,13 +206,12 @@
                      (list before faces after
                            (mapcar #'hi-lock-global-test--faces
                                    (list left right third))))))
-             (kill-buffer third)))))
-     (when (>= emacs-major-version 27)
+             (kill-buffer third))))
        '(nil (nil hi-yellow nil nil hi-yellow) (hi-yellow) (nil nil nil))))))
 
-(cort-deftest hi-lock-global-optional-subexpression-font-lock
-  '((:equal
-     (when (>= emacs-major-version 27)
+(when (>= emacs-major-version 27)
+  (cort-deftest hi-lock-global-optional-subexpression-font-lock
+    '((:equal
        (hi-lock-global-test--with-buffers
          (with-current-buffer left (erase-buffer) (insert "ab"))
          (with-current-buffer right
@@ -227,9 +225,34 @@
          (with-current-buffer right
            (font-lock-ensure)
            (list (get-text-property 1 'face)
-                 (get-text-property 4 'face)))))
-     (when (>= emacs-major-version 27)
+                 (get-text-property 4 'face))))
        '(nil (hi-yellow))))))
+
+(cort-deftest hi-lock-global-pending-refresh-after-removal
+  '((:equal
+     (hi-lock-global-test--with-buffers
+       (hi-lock-global-mode 1)
+       (with-current-buffer left
+         (highlight-regexp "shared" 'hi-yellow)
+         (highlight-regexp "absent" 'hi-pink)
+         (highlight-regexp "later" 'hi-green)
+         (hi-lock-global-remove-pattern "absent"))
+       (with-current-buffer right
+         (let ((pending (memq #'hi-lock-global--refresh after-change-functions)))
+           (insert "later ")
+           (list (and pending t) (hi-lock-global-test--faces right)))))
+     '(t (hi-green hi-yellow)))
+    (:equal
+     (hi-lock-global-test--with-buffers
+       (hi-lock-global-mode 1)
+       (with-current-buffer left
+         (highlight-regexp "shared" 'hi-yellow)
+         (highlight-regexp "absent" 'hi-pink)
+         (hi-lock-global-remove-pattern "absent"))
+       (with-current-buffer right
+         (list (memq #'hi-lock-global--refresh after-change-functions)
+               (hi-lock-global-test--faces right))))
+     '(nil (hi-yellow)))))
 
 (cort-deftest hi-lock-global-disable-releases-owned-state
   '((:equal
