@@ -1,0 +1,27 @@
+{
+  "base": "449164059639b0c453c750d6f9c776ddbf24a917",
+  "environment": "Codex Cloud Debian 13 x86_64, GNU Emacs 30.1, source Lisp",
+  "cort": "8c32160e9462d5214a5c2b9526a1b1c6bed13985",
+  "ansi": "584be727097c9e34638d8c6161560de60202fb18",
+  "command": "/tmp/hla/emacs -l hi-lock-global-tests.el -f cort-test-run",
+  "portable_command": "emacs -Q --batch -L /path/to/ansi.el -L /path/to/cort.el -L . -l hi-lock-global-tests.el -f cort-test-run",
+  "scope": "Fresh process including startup and teardown. One untimed smoke run. Keg unavailable, no make build or CI matrix.",
+  "wall_ns": [
+    159688817,
+    185077393,
+    204233915,
+    180058203,
+    159702567,
+    126932649,
+    169444701,
+    128676084,
+    131272524,
+    112223896
+  ],
+  "median_ns": 159695692.0,
+  "min_ns": 112223896,
+  "max_ns": 204233915,
+  "passed_per_run": 17,
+  "exit_code_each": 0,
+  "observed_flakes": 0
+}

@@ -1,0 +1,28 @@
+{
+  "base": "449164059639b0c453c750d6f9c776ddbf24a917",
+  "scope": ["hi-lock-global.el", "hi-lock-global-tests.el", ".dir-locals.el", "Keg", "Makefile", ".github/workflows/test.yml", ".github/workflows/actions.lock"],
+  "stage": "audit only",
+  "tests": 17,
+  "findings": [
+    {
+      "id": "F1",
+      "category": "conditional vacuous assertions",
+      "locations": ["hi-lock-global-tests.el:132", "hi-lock-global-tests.el:184", "hi-lock-global-tests.el:214"],
+      "evidence": "The named test guards both operands on lighter support. Both subexpression tests guard both operands on Emacs >= 27. A false guard compares nil with nil and reports a pass.",
+      "active_on_emacs_30_1": false
+    },
+    {
+      "id": "F2",
+      "category": "duplicated ownership check",
+      "locations": ["hi-lock-global.el:190", "hi-lock-global.el:311", "hi-lock-global.el:318"],
+      "evidence": "Removal compares the live keyword by identity with the installed entry in three places. Single-name unface repeats the lookup before invoking native removal."
+    },
+    {
+      "id": "F3",
+      "category": "stale edit hook",
+      "locations": ["hi-lock-global.el:283", "hi-lock-global.el:212"],
+      "evidence": "Removing the only missing pattern leaves after-change-functions tracking a buffer whose remaining pattern is installed. Confirmed on Emacs 30.1 until the next refresh."
+    }
+  ],
+  "no_findings": ["unconditionally passing tests", "redundant wrappers", "comments restating code", "dead legacy paths", "fixed sleeps"]
+}

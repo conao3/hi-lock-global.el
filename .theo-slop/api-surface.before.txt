@@ -1,0 +1,13 @@
+hi-lock-global.el at 449164059639b0c453c750d6f9c776ddbf24a917
+Feature and customization group  hi-lock-global
+Global minor mode command        (hi-lock-global-mode &optional arg)
+Mode variable                    hi-lock-global-mode (default nil)
+Mode hook                        hi-lock-global-mode-hook
+Autoloaded command               (hi-lock-global-remove-pattern name)
+User option                      hi-lock-global-exclude-buffer-regexp (repeat regexp)
+Registry variable                hi-lock-global-patterns (default nil)
+Unload callback                  (hi-lock-global-unload-function)
+Both commands have autoload cookies. NAME is a shared name or t for all.
+While enabled, around advice covers hi-lock-set-pattern, hi-lock-unface-buffer
+and revert-buffer. Global hooks are after-change-major-mode-hook,
+buffer-list-update-hook and first-change-hook. Double-hyphen symbols are private.
